@@ -96,13 +96,49 @@ export function SetupScreen() {
               className="w-28 rounded border border-neutral-300 px-2 py-1 text-right"
             />
           </label>
-          <label className="flex items-center justify-between text-sm">
+          <label className="flex items-center justify-between gap-3 text-sm">
             Free Parking jackpot (taxes/fines accumulate, paid out on landing)
             <input
               type="checkbox"
               checked={settings.freeParkingPot}
               onChange={(e) => updateSettings({ freeParkingPot: e.target.checked })}
-              className="h-5 w-5"
+              className="h-5 w-5 shrink-0"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Auction a property when a player declines to buy it
+            <input
+              type="checkbox"
+              checked={settings.auctionUnboughtProperties}
+              onChange={(e) => updateSettings({ auctionUnboughtProperties: e.target.checked })}
+              className="h-5 w-5 shrink-0"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Landing exactly on GO pays $400 instead of $200
+            <input
+              type="checkbox"
+              checked={settings.doubleGoLanding}
+              onChange={(e) => updateSettings({ doubleGoLanding: e.target.checked })}
+              className="h-5 w-5 shrink-0"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Rolling doubles lets a player move to any space instead of rolling again
+            <input
+              type="checkbox"
+              checked={settings.doublesChooseAnySpace}
+              onChange={(e) => updateSettings({ doublesChooseAnySpace: e.target.checked })}
+              className="h-5 w-5 shrink-0"
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Landing on Just Visiting grants an extra roll
+            <input
+              type="checkbox"
+              checked={settings.justVisitingRollAgain}
+              onChange={(e) => updateSettings({ justVisitingRollAgain: e.target.checked })}
+              className="h-5 w-5 shrink-0"
             />
           </label>
         </div>

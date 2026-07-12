@@ -14,6 +14,9 @@ const DEFAULT_SETTINGS: GameSettings = {
   startingCash: 1500,
   freeParkingPot: false,
   auctionUnboughtProperties: false,
+  doubleGoLanding: false,
+  doublesChooseAnySpace: false,
+  justVisitingRollAgain: false,
 };
 
 const DEFAULT_WHEEL_SEGMENTS: WheelSegment[] = [
@@ -67,6 +70,7 @@ function initialState(): GameState {
     started: false,
     gameOver: false,
     winnerId: null,
+    currentTurnPlayerId: null,
   };
 }
 
@@ -102,7 +106,10 @@ interface GameStore extends GameState {
   log_: (message: string) => void;
 
   passGo: (playerId: string) => void;
+  landOnGo: (playerId: string) => void;
   collectFromBank: (playerId: string, amount: number, reason: string) => void;
+
+  advanceTurnAfter: (playerId: string) => void;
 
   chargePlayer: (playerId: string, amount: number, creditor: string | 'bank', reason: string) => ChargeResult;
   getLiquidationInfo: (playerId: string) => LiquidationInfo;
@@ -201,10 +208,13 @@ export const useGameStore = create<GameStore>()(
       startGame: () =>
         set((s) => {
           s.started = true;
+          s.currentTurnPlayerId = s.players.find((p) => !p.bankrupt)?.id ?? null;
           s.log.unshift({ id: uuid(), timestamp: Date.now(), message: 'Game started.' });
         }),
 
       resetGame: () => set(() => initialState()),
+
+      advanceTurnAfter: (playerId) => set((s) => advanceTurnHolder(s, playerId)),
 
       passGo: (playerId) =>
         set((s) => {
@@ -212,6 +222,19 @@ export const useGameStore = create<GameStore>()(
           if (!p) return;
           p.cash += 200;
           s.log.unshift({ id: uuid(), timestamp: Date.now(), message: `${p.name} passed GO and collected $200.` });
+        }),
+
+      landOnGo: (playerId) =>
+        set((s) => {
+          const p = s.players.find((pl) => pl.id === playerId);
+          if (!p) return;
+          const amount = s.settings.doubleGoLanding ? 400 : 200;
+          p.cash += amount;
+          s.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message: `${p.name} landed on GO and collected $${amount}.`,
+          });
         }),
 
       collectFromBank: (playerId, amount, reason) =>
@@ -633,6 +656,7 @@ export const useGameStore = create<GameStore>()(
             timestamp: Date.now(),
             message: `${player.name} went BANKRUPT to ${creditorPlayer ? creditorPlayer.name : 'the bank'}. All assets transferred.`,
           });
+          if (s.currentTurnPlayerId === playerId) advanceTurnHolder(s, playerId);
           checkForAutoWin(s);
         }),
 
@@ -648,6 +672,7 @@ export const useGameStore = create<GameStore>()(
             timestamp: Date.now(),
             message: `${player.name} left the game and transferred everything to ${recipient.name}.`,
           });
+          if (s.currentTurnPlayerId === playerId) advanceTurnHolder(s, playerId);
           checkForAutoWin(s);
         }),
 
@@ -955,4 +980,18 @@ function checkForAutoWin(s: GameStore) {
       message: `${remaining[0].name} is the last player standing and wins the game!`,
     });
   }
+}
+
+function advanceTurnHolder(s: GameStore, afterPlayerId: string) {
+  const order = s.players;
+  const idx = order.findIndex((p) => p.id === afterPlayerId);
+  if (idx === -1 || order.length === 0) return;
+  for (let i = 1; i <= order.length; i++) {
+    const candidate = order[(idx + i) % order.length];
+    if (!candidate.bankrupt) {
+      s.currentTurnPlayerId = candidate.id;
+      return;
+    }
+  }
+  s.currentTurnPlayerId = null;
 }
