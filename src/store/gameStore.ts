@@ -17,6 +17,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   doubleGoLanding: false,
   doublesChooseAnySpace: false,
   justVisitingRollAgain: false,
+  buildWithoutMonopoly: false,
 };
 
 const DEFAULT_WHEEL_SEGMENTS: WheelSegment[] = [
@@ -371,10 +372,13 @@ export const useGameStore = create<GameStore>()(
         if (!prop.ownerId || prop.mortgaged || prop.hasHotel) return false;
         const group = COLOR_GROUPS[space.color] ?? [];
         const ownsFullGroup = group.every((id) => s.properties[id]?.ownerId === prop.ownerId);
-        if (!ownsFullGroup) return false;
-        const groupHouses = group.map((id) => (s.properties[id].hasHotel ? 5 : s.properties[id].houses));
-        const minHouses = Math.min(...groupHouses);
-        if (prop.houses > minHouses) return false;
+        if (!ownsFullGroup) {
+          if (!s.settings.buildWithoutMonopoly) return false;
+        } else {
+          const groupHouses = group.map((id) => (s.properties[id].hasHotel ? 5 : s.properties[id].houses));
+          const minHouses = Math.min(...groupHouses);
+          if (prop.houses > minHouses) return false;
+        }
         if (prop.houses === 4) {
           return s.bank.hotels > 0;
         }

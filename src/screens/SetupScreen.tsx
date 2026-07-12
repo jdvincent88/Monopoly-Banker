@@ -141,6 +141,15 @@ export function SetupScreen() {
               className="h-5 w-5 shrink-0"
             />
           </label>
+          <label className="flex items-center justify-between gap-3 text-sm">
+            Allow building houses/hotels without owning the full color set
+            <input
+              type="checkbox"
+              checked={settings.buildWithoutMonopoly}
+              onChange={(e) => updateSettings({ buildWithoutMonopoly: e.target.checked })}
+              className="h-5 w-5 shrink-0"
+            />
+          </label>
         </div>
       </section>
 

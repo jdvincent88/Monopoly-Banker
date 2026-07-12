@@ -123,6 +123,7 @@ export interface GameSettings {
   doubleGoLanding: boolean;
   doublesChooseAnySpace: boolean;
   justVisitingRollAgain: boolean;
+  buildWithoutMonopoly: boolean;
 }
 
 export interface WheelSegment {
