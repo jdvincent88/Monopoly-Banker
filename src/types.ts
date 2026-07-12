@@ -1,0 +1,146 @@
+export type ColorGroup =
+  | 'brown'
+  | 'lightblue'
+  | 'pink'
+  | 'orange'
+  | 'red'
+  | 'yellow'
+  | 'green'
+  | 'darkblue'
+  | 'railroad'
+  | 'utility';
+
+export type SpaceType =
+  | 'go'
+  | 'property'
+  | 'railroad'
+  | 'utility'
+  | 'chance'
+  | 'community-chest'
+  | 'tax'
+  | 'jail'
+  | 'free-parking'
+  | 'go-to-jail';
+
+export interface PropertySpace {
+  id: string;
+  position: number;
+  type: 'property';
+  name: string;
+  color: ColorGroup;
+  price: number;
+  rent: [number, number, number, number, number, number]; // base, 1-4 houses, hotel
+  houseCost: number;
+  mortgageValue: number;
+}
+
+export interface RailroadSpace {
+  id: string;
+  position: number;
+  type: 'railroad';
+  name: string;
+  price: number;
+  mortgageValue: number;
+}
+
+export interface UtilitySpace {
+  id: string;
+  position: number;
+  type: 'utility';
+  name: string;
+  price: number;
+  mortgageValue: number;
+}
+
+export interface TaxSpace {
+  id: string;
+  position: number;
+  type: 'tax';
+  name: string;
+  amount: number;
+}
+
+export interface SimpleSpace {
+  id: string;
+  position: number;
+  type: 'go' | 'chance' | 'community-chest' | 'jail' | 'free-parking' | 'go-to-jail';
+  name: string;
+}
+
+export type BoardSpace = PropertySpace | RailroadSpace | UtilitySpace | TaxSpace | SimpleSpace;
+
+export type Ownable = PropertySpace | RailroadSpace | UtilitySpace;
+
+export interface PlayerToken {
+  id: string;
+  name: string;
+  color: string;
+  cash: number;
+  inJail: boolean;
+  jailTurns: number;
+  jailCards: { chance: number; communityChest: number };
+  bankrupt: boolean;
+}
+
+export interface PropertyState {
+  spaceId: string;
+  ownerId: string | null;
+  houses: number; // 0-4, 5 = hotel
+  hasHotel: boolean;
+  mortgaged: boolean;
+}
+
+export type CardEffect =
+  | { kind: 'collect'; amount: number }
+  | { kind: 'pay'; amount: number }
+  | { kind: 'pay-each-player'; amount: number }
+  | { kind: 'collect-from-each-player'; amount: number }
+  | { kind: 'advance-to-space'; spaceId: string; grantGoIfPassed: boolean }
+  | { kind: 'advance-to-nearest-railroad'; payTwiceRent: boolean }
+  | { kind: 'advance-to-nearest-utility' }
+  | { kind: 'go-back-spaces'; spaces: number }
+  | { kind: 'go-to-jail' }
+  | { kind: 'get-out-of-jail-free' }
+  | { kind: 'repairs'; perHouse: number; perHotel: number };
+
+export interface Card {
+  id: string;
+  text: string;
+  effects: CardEffect[];
+}
+
+export interface LogEntry {
+  id: string;
+  timestamp: number;
+  message: string;
+}
+
+export interface GameSettings {
+  startingCash: number;
+  freeParkingPot: boolean;
+  auctionUnboughtProperties: boolean;
+}
+
+export interface WheelSegment {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface GameState {
+  players: PlayerToken[];
+  properties: Record<string, PropertyState>;
+  bank: {
+    houses: number;
+    hotels: number;
+    freeParkingPot: number;
+  };
+  chanceDeck: string[];
+  chanceDiscard: string[];
+  communityChestDeck: string[];
+  communityChestDiscard: string[];
+  settings: GameSettings;
+  wheelSegments: WheelSegment[];
+  log: LogEntry[];
+  started: boolean;
+}
