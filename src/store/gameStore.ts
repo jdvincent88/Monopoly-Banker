@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import { v4 as uuid } from 'uuid';
-import type { Card, CardEffect, CustomEventCard, GameSettings, GameState, WheelSegment } from '../types';
+import type { Card, CardEffect, CustomEventCard, GameSettings, GameState, PlayerToken, WheelSegment } from '../types';
 import { computeNetWorth } from '../lib/netWorth';
 import { BOARD, RAILROAD_IDS, UTILITY_IDS, COLOR_GROUPS, getSpace, isOwnable } from '../data/board';
 import { CHANCE_CARDS, COMMUNITY_CHEST_CARDS, CHANCE_BY_ID, COMMUNITY_CHEST_BY_ID } from '../data/cards';
@@ -132,7 +132,12 @@ interface GameStore extends GameState {
 
   buyProperty: (playerId: string, spaceId: string) => void;
   awardAuctionWin: (playerId: string, spaceId: string, price: number) => ChargeResult;
-  payRent: (payerId: string, spaceId: string, diceRoll?: number) => { amount: number; ownerId: string };
+  payRent: (
+    payerId: string,
+    spaceId: string,
+    diceRoll?: number,
+    special?: { doubleRailroadRent?: boolean; tenXUtilityRent?: boolean },
+  ) => { amount: number; ownerId: string };
 
   canBuildHouse: (spaceId: string) => boolean;
   buildHouse: (spaceId: string) => void;
@@ -283,9 +288,13 @@ export const useGameStore = create<GameStore>()(
         }),
 
       chargePlayer: (playerId, amount, creditor, reason) => {
+        if (amount < 0) return { ok: false, shortfall: 0 };
         const state = get();
         const player = state.players.find((p) => p.id === playerId);
         if (!player) return { ok: false, shortfall: amount };
+        if (creditor !== 'bank' && !state.players.some((p) => p.id === creditor)) {
+          return { ok: false, shortfall: amount };
+        }
         if (player.cash < amount) {
           return { ok: false, shortfall: amount - player.cash };
         }
@@ -375,7 +384,7 @@ export const useGameStore = create<GameStore>()(
         return ids.filter((id) => s.properties[id]?.ownerId === ownerId).length;
       },
 
-      payRent: (payerId, spaceId, diceRoll) => {
+      payRent: (payerId, spaceId, diceRoll, special) => {
         const s = get();
         const space = getSpace(spaceId);
         const prop = s.properties[spaceId];
@@ -394,9 +403,10 @@ export const useGameStore = create<GameStore>()(
         } else if (space.type === 'railroad') {
           const count = get().rentOwnerCount(prop.ownerId, 'railroad');
           amount = 25 * Math.pow(2, count - 1);
+          if (special?.doubleRailroadRent) amount *= 2;
         } else if (space.type === 'utility') {
           const count = get().rentOwnerCount(prop.ownerId, 'utility');
-          const multiplier = count >= 2 ? 10 : 4;
+          const multiplier = special?.tenXUtilityRent ? 10 : count >= 2 ? 10 : 4;
           amount = multiplier * (diceRoll ?? 0);
         }
         if (s.settings.dynamicPricing) {
@@ -758,6 +768,9 @@ export const useGameStore = create<GameStore>()(
         if (playerA.bankrupt || playerB.bankrupt) {
           return { ok: false, error: 'A bankrupt player cannot trade.' };
         }
+        if (offerFromA.cash < 0 || offerFromB.cash < 0) {
+          return { ok: false, error: 'Cash offers cannot be negative.' };
+        }
         if (playerA.cash < offerFromA.cash) {
           return { ok: false, error: `${playerA.name} doesn't have $${offerFromA.cash}.` };
         }
@@ -865,6 +878,32 @@ export const useGameStore = create<GameStore>()(
     })),
     {
       name: 'monopoly-banker-game',
+      // Bump this whenever GameState/PlayerToken/GameSettings shape changes, so a
+      // version mismatch routes through migrate() below. That alone doesn't cover
+      // *this* cutover though: zustand only calls migrate when the stored value
+      // has a numeric `version` field, and no build before this one ever wrote
+      // one — so `merge` below is the real safety net, validating the actual
+      // shape of persisted data (regardless of version bookkeeping) before
+      // trusting it. Partially-shaped persisted state (e.g. a player missing a
+      // newly added field) can otherwise silently turn into NaN money later.
+      version: 1,
+      migrate: (persistedState, version) => (version === 1 ? (persistedState as GameState) : initialState()),
+      merge: (persistedState, currentState) => {
+        const p = persistedState as Partial<GameState> | undefined;
+        const isValidPlayer = (pl: unknown): pl is PlayerToken =>
+          typeof pl === 'object' &&
+          pl !== null &&
+          typeof (pl as PlayerToken).token === 'string' &&
+          typeof (pl as PlayerToken).jailVisitCount === 'number' &&
+          typeof (pl as PlayerToken).bankruptciesCaused === 'number';
+        const playersLookValid = !p?.players || p.players.every(isValidPlayer);
+        const settingsLookValid = !p?.settings || typeof p.settings.jailFeeBase === 'number';
+        const customEventsLookValid = p?.customEvents === undefined || Array.isArray(p.customEvents);
+        if (!p || !playersLookValid || !settingsLookValid || !customEventsLookValid) {
+          return currentState;
+        }
+        return { ...currentState, ...p };
+      },
     },
   ),
 );
@@ -918,15 +957,22 @@ function applyEffect(
       set((s) => {
         const p = s.players.find((pl) => pl.id === playerId);
         if (!p) return;
+        let shortfalls = 0;
         for (const other of s.players) {
           if (other.id === playerId || other.bankrupt) continue;
-          other.cash -= effect.amount;
-          p.cash += effect.amount;
+          // Cap at what each player actually has — this card's amount is small
+          // change, not worth a full liquidation/bankruptcy flow for a bystander.
+          const paid = Math.min(effect.amount, Math.max(0, other.cash));
+          other.cash -= paid;
+          p.cash += paid;
+          if (paid < effect.amount) shortfalls += 1;
         }
         s.log.unshift({
           id: uuid(),
           timestamp: Date.now(),
-          message: `${p.name} collected $${effect.amount} from every player.`,
+          message: `${p.name} collected $${effect.amount} from every player${
+            shortfalls > 0 ? ` (${shortfalls} couldn't pay in full)` : ''
+          }.`,
         });
       });
       break;

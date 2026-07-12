@@ -15,12 +15,19 @@ export function CameraScanner({ onDecode, active, className }: CameraScannerProp
   const scannerRef = useRef<QrScanner | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Keep the latest callback in a ref so the effect below doesn't need it as a
+  // dependency — onDecode is typically a fresh closure every parent render,
+  // and depending on it directly would tear down and restart the camera
+  // (re-requesting getUserMedia) on every unrelated re-render.
+  const onDecodeRef = useRef(onDecode);
+  onDecodeRef.current = onDecode;
+
   useEffect(() => {
     if (!active || !videoRef.current) return;
 
     const scanner = new QrScanner(
       videoRef.current,
-      (result) => onDecode(typeof result === 'string' ? result : result.data),
+      (result) => onDecodeRef.current(typeof result === 'string' ? result : result.data),
       {
         highlightScanRegion: true,
         highlightCodeOutline: true,
@@ -37,7 +44,7 @@ export function CameraScanner({ onDecode, active, className }: CameraScannerProp
       scanner.destroy();
       scannerRef.current = null;
     };
-  }, [active, onDecode]);
+  }, [active]);
 
   return (
     <div className={className}>

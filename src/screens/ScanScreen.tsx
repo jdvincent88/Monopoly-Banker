@@ -65,6 +65,7 @@ export function ScanScreen() {
   const [drawnEvent, setDrawnEvent] = useState<CustomEventCard | null>(null);
   const [justSentToJail, setJustSentToJail] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [pendingSpecialRent, setPendingSpecialRent] = useState<'double-railroad' | 'ten-x-utility' | null>(null);
 
   const activePlayer = players.find((p) => p.id === activePlayerId) ?? null;
   const currentTurnPlayer = players.find((p) => p.id === currentTurnPlayerId) ?? null;
@@ -101,6 +102,7 @@ export function ScanScreen() {
     setShowReactionGame(false);
     setDrawnEvent(null);
     setJustSentToJail(false);
+    setPendingSpecialRent(null);
   }
 
   function goAgain() {
@@ -116,6 +118,7 @@ export function ScanScreen() {
     setFreeParkingWheelResult(null);
     setDrawnEvent(null);
     setJustSentToJail(false);
+    setPendingSpecialRent(null);
   }
 
   function endTurn() {
@@ -360,18 +363,19 @@ export function ScanScreen() {
 
         {!showTradeCenter && (
           <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                const card = drawCustomEvent(activePlayer.id);
-                setDrawnEvent(card);
-                checkPostCardDebt();
-              }}
-              className="rounded-lg border border-purple-300 bg-purple-50 py-2 text-sm font-medium text-purple-800"
-            >
-              🎲 Draw House Rules Card
-            </button>
-            {drawnEvent && (
+            {!drawnEvent ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const card = drawCustomEvent(activePlayer.id);
+                  setDrawnEvent(card);
+                  checkPostCardDebt();
+                }}
+                className="rounded-lg border border-purple-300 bg-purple-50 py-2 text-sm font-medium text-purple-800"
+              >
+                🎲 Draw House Rules Card
+              </button>
+            ) : (
               <p className="rounded bg-purple-50 p-2 text-xs text-purple-800">{drawnEvent.label}</p>
             )}
           </div>
@@ -523,6 +527,7 @@ export function ScanScreen() {
               </select>
               <input
                 type="number"
+                min="0"
                 value={auctionBid}
                 onChange={(e) => setAuctionBid(e.target.value)}
                 placeholder="Winning bid amount"
@@ -558,13 +563,24 @@ export function ScanScreen() {
     } else {
       const owner = players.find((p) => p.id === prop.ownerId);
       const needsDice = scannedSpace.type === 'utility';
-      const rentPreview = payRent(activePlayer.id, scannedSpace.id, needsDice ? Number(diceRoll) || 0 : undefined);
+      const specialActive =
+        (scannedSpace.type === 'railroad' && pendingSpecialRent === 'double-railroad') ||
+        (scannedSpace.type === 'utility' && pendingSpecialRent === 'ten-x-utility');
+      const rentPreview = payRent(activePlayer.id, scannedSpace.id, needsDice ? Number(diceRoll) || 0 : undefined, {
+        doubleRailroadRent: pendingSpecialRent === 'double-railroad',
+        tenXUtilityRent: pendingSpecialRent === 'ten-x-utility',
+      });
       body = (
         <ActionPanel title={`${scannedSpace.name} — Owned by ${owner?.name ?? 'Unknown'}`}>
           {prop.mortgaged ? (
             <p className="text-sm text-neutral-600">This property is mortgaged — no rent due.</p>
           ) : (
             <>
+              {specialActive && (
+                <p className="text-xs font-medium text-purple-700">
+                  Chance card bonus: {scannedSpace.type === 'railroad' ? 'double rent' : '10x dice roll'} applies.
+                </p>
+              )}
               {needsDice && (
                 <input
                   type="number"
@@ -580,7 +596,11 @@ export function ScanScreen() {
               <button
                 type="button"
                 disabled={needsDice && !diceRoll}
-                onClick={() => chargeOrRaise(rentPreview.amount, owner!.id, owner!.name, `rent on ${scannedSpace.name}`)}
+                onClick={() =>
+                  chargeOrRaise(rentPreview.amount, owner!.id, owner!.name, `rent on ${scannedSpace.name}`, () =>
+                    setPendingSpecialRent(null),
+                  )
+                }
                 className="rounded-lg bg-emerald-700 py-3 font-semibold text-white disabled:opacity-40"
               >
                 Charge ${rentPreview.amount} Rent
@@ -632,6 +652,12 @@ export function ScanScreen() {
                 deck === 'chance' ? drawChance(activePlayer.id) : drawCommunityChest(activePlayer.id);
               setDrawnCard({ card, deck });
               if (card.effects.some((e) => e.kind === 'go-to-jail')) setJustSentToJail(true);
+              if (card.effects.some((e) => e.kind === 'advance-to-nearest-railroad')) {
+                setPendingSpecialRent('double-railroad');
+              }
+              if (card.effects.some((e) => e.kind === 'advance-to-nearest-utility')) {
+                setPendingSpecialRent('ten-x-utility');
+              }
               checkPostCardDebt();
             }}
             className="rounded-lg bg-emerald-700 py-3 font-semibold text-white"

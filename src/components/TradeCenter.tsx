@@ -218,6 +218,7 @@ export function TradeCenter({ playerId }: TradeCenterProps) {
                   <p className="text-xs font-semibold">{self.name} gives</p>
                   <input
                     type="number"
+                    min="0"
                     value={selfCash}
                     onChange={(e) => setSelfCash(e.target.value)}
                     className="rounded border border-neutral-300 px-2 py-1 text-sm"
@@ -229,6 +230,7 @@ export function TradeCenter({ playerId }: TradeCenterProps) {
                   <p className="text-xs font-semibold">{counterparty.name} gives</p>
                   <input
                     type="number"
+                    min="0"
                     value={otherCash}
                     onChange={(e) => setOtherCash(e.target.value)}
                     className="rounded border border-neutral-300 px-2 py-1 text-sm"
