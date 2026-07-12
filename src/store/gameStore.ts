@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import { v4 as uuid } from 'uuid';
-import type { Card, CardEffect, GameSettings, GameState, WheelSegment } from '../types';
+import type { Card, CardEffect, CustomEventCard, GameSettings, GameState, WheelSegment } from '../types';
 import { computeNetWorth } from '../lib/netWorth';
 import { BOARD, RAILROAD_IDS, UTILITY_IDS, COLOR_GROUPS, getSpace, isOwnable } from '../data/board';
 import { CHANCE_CARDS, COMMUNITY_CHEST_CARDS, CHANCE_BY_ID, COMMUNITY_CHEST_BY_ID } from '../data/cards';
@@ -18,7 +18,18 @@ const DEFAULT_SETTINGS: GameSettings = {
   doublesChooseAnySpace: false,
   justVisitingRollAgain: false,
   buildWithoutMonopoly: false,
+  jailFeeBase: 100,
+  jailFeeIncrement: 50,
+  turnTimerSeconds: 0,
+  dynamicPricing: false,
 };
+
+const DEFAULT_CUSTOM_EVENTS: CustomEventCard[] = [
+  { id: uuid(), label: 'Found a lucky penny jar. Collect $20.', amount: 20 },
+  { id: uuid(), label: 'Left the stove on — pay for a plumber. Pay $40.', amount: -40 },
+  { id: uuid(), label: 'Won trivia night. Collect $75.', amount: 75 },
+  { id: uuid(), label: 'Parking ticket. Pay $30.', amount: -30 },
+];
 
 const DEFAULT_WHEEL_SEGMENTS: WheelSegment[] = [
   { id: uuid(), label: '$50', amount: 50 },
@@ -50,6 +61,7 @@ function initialProperties(): GameState['properties'] {
         houses: 0,
         hasHotel: false,
         mortgaged: false,
+        timesTraded: 0,
       };
     }
   }
@@ -67,6 +79,7 @@ function initialState(): GameState {
     communityChestDiscard: [],
     settings: DEFAULT_SETTINGS,
     wheelSegments: DEFAULT_WHEEL_SEGMENTS,
+    customEvents: DEFAULT_CUSTOM_EVENTS,
     log: [],
     started: false,
     gameOver: false,
@@ -98,9 +111,11 @@ export interface TradeResult {
 }
 
 interface GameStore extends GameState {
-  addPlayer: (name: string, color: string) => string;
+  addPlayer: (name: string, color: string, token: string) => string;
   removePlayer: (id: string) => void;
   updateSettings: (settings: Partial<GameSettings>) => void;
+  setPlayerPhoto: (playerId: string, photoUrl: string | null) => void;
+  setPlayerTeam: (playerId: string, team: string | null) => void;
   startGame: () => void;
   resetGame: () => void;
 
@@ -129,7 +144,8 @@ interface GameStore extends GameState {
   unmortgageProperty: (spaceId: string) => void;
 
   goToJail: (playerId: string) => void;
-  payJailFine: (playerId: string) => void;
+  getJailFee: (playerId: string) => number;
+  releaseFromJail: (playerId: string, reason: string) => void;
   useJailCard: (playerId: string, deck: 'chance' | 'community-chest') => void;
   leaveJailByDoubles: (playerId: string) => void;
   failJailRoll: (playerId: string) => void;
@@ -154,6 +170,9 @@ interface GameStore extends GameState {
 
   endGameNow: () => void;
   continueGame: () => void;
+
+  setCustomEvents: (cards: CustomEventCard[]) => void;
+  drawCustomEvent: (playerId: string) => CustomEventCard;
 }
 
 export const useGameStore = create<GameStore>()(
@@ -167,23 +186,40 @@ export const useGameStore = create<GameStore>()(
           if (s.log.length > 300) s.log.length = 300;
         }),
 
-      addPlayer: (name, color) => {
+      addPlayer: (name, color, token) => {
         const id = uuid();
         set((s) => {
           s.players.push({
             id,
             name,
             color,
+            token,
+            photoUrl: null,
+            team: null,
             cash: s.settings.startingCash,
             inJail: false,
             jailTurns: 0,
+            jailVisitCount: 0,
             jailCards: { chance: 0, communityChest: 0 },
             bankrupt: false,
             leftVoluntarily: false,
+            bankruptciesCaused: 0,
           });
         });
         return id;
       },
+
+      setPlayerPhoto: (playerId, photoUrl) =>
+        set((s) => {
+          const p = s.players.find((pl) => pl.id === playerId);
+          if (p) p.photoUrl = photoUrl;
+        }),
+
+      setPlayerTeam: (playerId, team) =>
+        set((s) => {
+          const p = s.players.find((pl) => pl.id === playerId);
+          if (p) p.team = team && team.trim() ? team.trim() : null;
+        }),
 
       removePlayer: (id) =>
         set((s) => {
@@ -312,6 +348,7 @@ export const useGameStore = create<GameStore>()(
           if (!player || player.cash < space.price) return;
           player.cash -= space.price;
           prop.ownerId = playerId;
+          prop.timesTraded += 1;
           s.log.unshift({
             id: uuid(),
             timestamp: Date.now(),
@@ -326,6 +363,7 @@ export const useGameStore = create<GameStore>()(
         if (result.ok) {
           set((s) => {
             s.properties[spaceId].ownerId = playerId;
+            s.properties[spaceId].timesTraded += 1;
           });
         }
         return result;
@@ -360,6 +398,10 @@ export const useGameStore = create<GameStore>()(
           const count = get().rentOwnerCount(prop.ownerId, 'utility');
           const multiplier = count >= 2 ? 10 : 4;
           amount = multiplier * (diceRoll ?? 0);
+        }
+        if (s.settings.dynamicPricing) {
+          const priceMultiplier = 1 + 0.1 * Math.min(prop.timesTraded, 5);
+          amount = Math.round(amount * priceMultiplier);
         }
         return { amount, ownerId: prop.ownerId };
       },
@@ -505,17 +547,24 @@ export const useGameStore = create<GameStore>()(
           if (!p) return;
           p.inJail = true;
           p.jailTurns = 0;
+          p.jailVisitCount += 1;
           s.log.unshift({ id: uuid(), timestamp: Date.now(), message: `${p.name} was sent to Jail.` });
         }),
 
-      payJailFine: (playerId) =>
+      getJailFee: (playerId) => {
+        const s = get();
+        const p = s.players.find((pl) => pl.id === playerId);
+        if (!p) return s.settings.jailFeeBase;
+        return s.settings.jailFeeBase + s.settings.jailFeeIncrement * Math.max(0, p.jailVisitCount - 1);
+      },
+
+      releaseFromJail: (playerId, reason) =>
         set((s) => {
           const p = s.players.find((pl) => pl.id === playerId);
-          if (!p || !p.inJail || p.cash < 50) return;
-          p.cash -= 50;
+          if (!p) return;
           p.inJail = false;
           p.jailTurns = 0;
-          s.log.unshift({ id: uuid(), timestamp: Date.now(), message: `${p.name} paid $50 to leave Jail.` });
+          s.log.unshift({ id: uuid(), timestamp: Date.now(), message: `${p.name} ${reason}` });
         }),
 
       useJailCard: (playerId, deck) =>
@@ -554,23 +603,14 @@ export const useGameStore = create<GameStore>()(
           const p = s.players.find((pl) => pl.id === playerId);
           if (!p || !p.inJail) return;
           p.jailTurns += 1;
-          if (p.jailTurns >= 3) {
-            const fine = Math.min(50, p.cash);
-            p.cash -= fine;
-            p.inJail = false;
-            p.jailTurns = 0;
-            s.log.unshift({
-              id: uuid(),
-              timestamp: Date.now(),
-              message: `${p.name} failed 3 rolls in Jail, paid $${fine}, and is released.`,
-            });
-          } else {
-            s.log.unshift({
-              id: uuid(),
-              timestamp: Date.now(),
-              message: `${p.name} stays in Jail (attempt ${p.jailTurns}/3).`,
-            });
-          }
+          s.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message:
+              p.jailTurns >= 3
+                ? `${p.name} has been in Jail 3 turns and must now pay to be released.`
+                : `${p.name} stays in Jail (attempt ${p.jailTurns}/3).`,
+          });
         }),
 
       drawChance: (playerId) => {
@@ -655,6 +695,7 @@ export const useGameStore = create<GameStore>()(
           const player = s.players.find((p) => p.id === playerId);
           if (!player) return;
           const creditorPlayer = liquidateAssets(s, playerId, creditor);
+          if (creditorPlayer) creditorPlayer.bankruptciesCaused += 1;
           s.log.unshift({
             id: uuid(),
             timestamp: Date.now(),
@@ -741,8 +782,14 @@ export const useGameStore = create<GameStore>()(
           const b = st.players.find((p) => p.id === playerBId)!;
           a.cash = a.cash - offerFromA.cash + offerFromB.cash;
           b.cash = b.cash - offerFromB.cash + offerFromA.cash;
-          for (const spaceId of offerFromA.propertyIds) st.properties[spaceId].ownerId = playerBId;
-          for (const spaceId of offerFromB.propertyIds) st.properties[spaceId].ownerId = playerAId;
+          for (const spaceId of offerFromA.propertyIds) {
+            st.properties[spaceId].ownerId = playerBId;
+            st.properties[spaceId].timesTraded += 1;
+          }
+          for (const spaceId of offerFromB.propertyIds) {
+            st.properties[spaceId].ownerId = playerAId;
+            st.properties[spaceId].timesTraded += 1;
+          }
 
           const aGives = [
             offerFromA.cash > 0 ? `$${offerFromA.cash}` : null,
@@ -790,6 +837,31 @@ export const useGameStore = create<GameStore>()(
           s.gameOver = false;
           s.winnerId = null;
         }),
+
+      setCustomEvents: (cards) =>
+        set((s) => {
+          s.customEvents = cards;
+        }),
+
+      drawCustomEvent: (playerId) => {
+        const s = get();
+        if (s.customEvents.length === 0) {
+          return { id: 'none', label: 'No House Rules cards configured yet.', amount: 0 };
+        }
+        const card = s.customEvents[Math.floor(Math.random() * s.customEvents.length)];
+        set((st) => {
+          const p = st.players.find((pl) => pl.id === playerId);
+          if (p) p.cash += card.amount;
+          st.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message: `${p?.name ?? 'Player'} drew a House Rules card: "${card.label}"${
+              card.amount !== 0 ? ` (${card.amount > 0 ? '+' : ''}$${card.amount})` : ''
+            }.`,
+          });
+        });
+        return card;
+      },
     })),
     {
       name: 'monopoly-banker-game',
@@ -939,6 +1011,7 @@ function liquidateAssets(
     if (prop.ownerId !== playerId) continue;
     if (creditorPlayer) {
       prop.ownerId = creditorPlayer.id;
+      prop.timesTraded += 1;
     } else {
       const space = getSpace(key);
       if (space.type === 'property') {
