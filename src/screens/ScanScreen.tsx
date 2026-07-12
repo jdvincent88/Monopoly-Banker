@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGameStore } from '../store/gameStore';
 import { BOARD, getSpace } from '../data/board';
@@ -6,8 +6,9 @@ import { CameraScanner } from '../components/QrScanner';
 import { RaiseCashPanel } from '../components/RaiseCashPanel';
 import { TradeCenter } from '../components/TradeCenter';
 import { PrizeWheel } from '../components/PrizeWheel';
+import { ReactionGame } from '../components/ReactionGame';
 import { decodeScanCode } from '../lib/scanCodes';
-import type { Card, WheelSegment } from '../types';
+import type { Card, CustomEventCard, WheelSegment } from '../types';
 
 interface PendingDebt {
   creditor: string | 'bank';
@@ -35,12 +36,14 @@ export function ScanScreen() {
   const awardFreeParkingPot = useGameStore((s) => s.awardFreeParkingPot);
   const awardWheelPrize = useGameStore((s) => s.awardWheelPrize);
   const goToJail = useGameStore((s) => s.goToJail);
-  const payJailFine = useGameStore((s) => s.payJailFine);
+  const getJailFee = useGameStore((s) => s.getJailFee);
+  const releaseFromJail = useGameStore((s) => s.releaseFromJail);
   const useJailCard = useGameStore((s) => s.useJailCard);
   const leaveJailByDoubles = useGameStore((s) => s.leaveJailByDoubles);
   const failJailRoll = useGameStore((s) => s.failJailRoll);
   const drawChance = useGameStore((s) => s.drawChance);
   const drawCommunityChest = useGameStore((s) => s.drawCommunityChest);
+  const drawCustomEvent = useGameStore((s) => s.drawCustomEvent);
   const declareBankruptcy = useGameStore((s) => s.declareBankruptcy);
 
   const [activePlayerId, setActivePlayerId] = useState<string | null>(null);
@@ -58,11 +61,27 @@ export function ScanScreen() {
   const [freeParkingChoice, setFreeParkingChoice] = useState<'pot' | 'wheel' | null>(null);
   const [freeParkingWheelResult, setFreeParkingWheelResult] = useState<WheelSegment | null>(null);
   const [wheelSpunThisTurn, setWheelSpunThisTurn] = useState(false);
+  const [showReactionGame, setShowReactionGame] = useState(false);
+  const [drawnEvent, setDrawnEvent] = useState<CustomEventCard | null>(null);
+  const [justSentToJail, setJustSentToJail] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
   const activePlayer = players.find((p) => p.id === activePlayerId) ?? null;
   const currentTurnPlayer = players.find((p) => p.id === currentTurnPlayerId) ?? null;
   const scannedSpace = scannedSpaceId ? getSpace(scannedSpaceId) : null;
   const properties = useGameStore((s) => s.properties);
+
+  useEffect(() => {
+    if (!activePlayer || !settings.turnTimerSeconds) {
+      setSecondsLeft(null);
+      return;
+    }
+    setSecondsLeft(settings.turnTimerSeconds);
+    const interval = window.setInterval(() => {
+      setSecondsLeft((t) => (t === null ? null : Math.max(0, t - 1)));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activePlayerId, settings.turnTimerSeconds]);
 
   function resetTurn() {
     setActivePlayerId(null);
@@ -79,6 +98,9 @@ export function ScanScreen() {
     setFreeParkingChoice(null);
     setFreeParkingWheelResult(null);
     setWheelSpunThisTurn(false);
+    setShowReactionGame(false);
+    setDrawnEvent(null);
+    setJustSentToJail(false);
   }
 
   function goAgain() {
@@ -92,6 +114,8 @@ export function ScanScreen() {
     setAuctionBid('');
     setFreeParkingChoice(null);
     setFreeParkingWheelResult(null);
+    setDrawnEvent(null);
+    setJustSentToJail(false);
   }
 
   function endTurn() {
@@ -172,7 +196,12 @@ export function ScanScreen() {
                     : 'border-neutral-300'
                 }`}
               >
-                <span className="h-3 w-3 rounded-full" style={{ background: p.color }} />
+                {p.photoUrl ? (
+                  <img src={p.photoUrl} alt="" className="h-6 w-6 rounded-full object-cover" />
+                ) : (
+                  <span className="h-3 w-3 rounded-full" style={{ background: p.color }} />
+                )}
+                <span className="text-base leading-none">{p.token}</span>
                 <span className="flex-1">{p.name}</span>
                 <span className="text-xs text-neutral-500">${p.cash}</span>
               </button>
@@ -182,67 +211,7 @@ export function ScanScreen() {
     );
   }
 
-  // Step 2: jail resolution takes priority
-  if (activePlayer.inJail) {
-    return (
-      <div className="flex flex-col gap-3 py-2">
-        <PlayerBanner player={activePlayer} />
-        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
-          <p className="mb-2 text-sm font-semibold text-amber-800">
-            {activePlayer.name} is in Jail (attempt {activePlayer.jailTurns}/3).
-          </p>
-          <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              disabled={activePlayer.cash < 50}
-              onClick={() => payJailFine(activePlayer.id)}
-              className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
-            >
-              Pay $50 Fine & Leave Jail
-            </button>
-            <button
-              type="button"
-              disabled={activePlayer.jailCards.chance < 1}
-              onClick={() => useJailCard(activePlayer.id, 'chance')}
-              className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
-            >
-              Use Chance Get-Out-of-Jail Card
-            </button>
-            <button
-              type="button"
-              disabled={activePlayer.jailCards.communityChest < 1}
-              onClick={() => useJailCard(activePlayer.id, 'community-chest')}
-              className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
-            >
-              Use Community Chest Get-Out-of-Jail Card
-            </button>
-            <button
-              type="button"
-              onClick={() => leaveJailByDoubles(activePlayer.id)}
-              className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
-            >
-              Rolled Doubles — Leave Jail
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                failJailRoll(activePlayer.id);
-                endTurn();
-              }}
-              className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
-            >
-              Didn't Roll Doubles — Stay in Jail (End Turn)
-            </button>
-          </div>
-        </div>
-        <button type="button" onClick={resetTurn} className="text-sm text-neutral-500">
-          Cancel (wrong player scanned)
-        </button>
-      </div>
-    );
-  }
-
-  // Debt settlement blocks everything else until resolved.
+  // Debt settlement blocks everything else until resolved (including a forced jail-fee payment).
   if (pendingDebt) {
     return (
       <div className="flex flex-col gap-3 py-2">
@@ -264,11 +233,115 @@ export function ScanScreen() {
     );
   }
 
+  // Step 2: jail resolution takes priority, unless they were just sent to Jail this very turn
+  // (in which case their turn simply ends — escaping is attempted on their next turn).
+  if (activePlayer.inJail && !justSentToJail) {
+    const fee = getJailFee(activePlayer.id);
+    return (
+      <div className="flex flex-col gap-3 py-2">
+        <PlayerBanner player={activePlayer} />
+        <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
+          <p className="mb-2 text-sm font-semibold text-amber-800">
+            {activePlayer.name} is in Jail (attempt {activePlayer.jailTurns}/3). Jail fee: ${fee}.
+          </p>
+          {!showReactionGame ? (
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  chargeOrRaise(fee, 'bank', 'the bank', 'jail fine', () =>
+                    releaseFromJail(activePlayer.id, `paid $${fee} and left Jail.`),
+                  )
+                }
+                className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
+              >
+                Pay ${fee} Fine & Leave Jail
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowReactionGame(true)}
+                className="rounded border border-emerald-300 bg-white px-3 py-2 text-sm font-medium text-emerald-800"
+              >
+                🎮 Play Reaction Game to Get Out Free
+              </button>
+              <button
+                type="button"
+                disabled={activePlayer.jailCards.chance < 1}
+                onClick={() => useJailCard(activePlayer.id, 'chance')}
+                className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
+              >
+                Use Chance Get-Out-of-Jail Card
+              </button>
+              <button
+                type="button"
+                disabled={activePlayer.jailCards.communityChest < 1}
+                onClick={() => useJailCard(activePlayer.id, 'community-chest')}
+                className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm disabled:opacity-40"
+              >
+                Use Community Chest Get-Out-of-Jail Card
+              </button>
+              <button
+                type="button"
+                onClick={() => leaveJailByDoubles(activePlayer.id)}
+                className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
+              >
+                Rolled Doubles — Leave Jail
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  failJailRoll(activePlayer.id);
+                  const latest = useGameStore.getState().players.find((p) => p.id === activePlayer.id);
+                  if (latest && latest.jailTurns >= 3) {
+                    chargeOrRaise(fee, 'bank', 'the bank', 'forced jail release after 3 turns', () => {
+                      releaseFromJail(activePlayer.id, `paid $${fee} and was released after 3 turns in Jail.`);
+                      endTurn();
+                    });
+                  } else {
+                    endTurn();
+                  }
+                }}
+                className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
+              >
+                Didn't Roll Doubles — Stay in Jail (End Turn)
+              </button>
+            </div>
+          ) : (
+            <ReactionGame
+              onResult={(won) => {
+                setShowReactionGame(false);
+                if (won) {
+                  releaseFromJail(activePlayer.id, 'won the reaction challenge and left Jail for free!');
+                } else {
+                  chargeOrRaise(fee, 'bank', 'the bank', 'lost the jail mini-game', () =>
+                    releaseFromJail(activePlayer.id, `lost the mini-game, paid $${fee}, and left Jail.`),
+                  );
+                }
+              }}
+            />
+          )}
+        </div>
+        <button type="button" onClick={resetTurn} className="text-sm text-neutral-500">
+          Cancel (wrong player scanned)
+        </button>
+      </div>
+    );
+  }
+
   // Step 3: scan the space they landed on
   if (!scannedSpace) {
     return (
       <div className="flex flex-col gap-3 py-2">
         <PlayerBanner player={activePlayer} />
+        {secondsLeft !== null && (
+          <p
+            className={`rounded-lg px-3 py-2 text-center text-sm font-semibold ${
+              secondsLeft <= 10 ? 'bg-red-100 text-red-700' : 'bg-neutral-100 text-neutral-700'
+            }`}
+          >
+            ⏱ {secondsLeft}s left this turn
+          </p>
+        )}
         <PassGoButton
           awarded={passedGoAwarded}
           onAward={() => {
@@ -284,6 +357,25 @@ export function ScanScreen() {
           {showTradeCenter ? 'Hide Trade / Manage Assets' : 'Trade / Mortgage / Sell — before rolling'}
         </button>
         {showTradeCenter && <TradeCenter playerId={activePlayer.id} />}
+
+        {!showTradeCenter && (
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const card = drawCustomEvent(activePlayer.id);
+                setDrawnEvent(card);
+                checkPostCardDebt();
+              }}
+              className="rounded-lg border border-purple-300 bg-purple-50 py-2 text-sm font-medium text-purple-800"
+            >
+              🎲 Draw House Rules Card
+            </button>
+            {drawnEvent && (
+              <p className="rounded bg-purple-50 p-2 text-xs text-purple-800">{drawnEvent.label}</p>
+            )}
+          </div>
+        )}
 
         {!showTradeCenter && (
           <>
@@ -321,8 +413,17 @@ export function ScanScreen() {
   // Step 4: resolve the space
   const prop = properties[scannedSpace.id];
 
-  function chargeOrRaise(amount: number, creditor: string | 'bank', creditorLabel: string, reason: string) {
-    if (amount <= 0) return;
+  function chargeOrRaise(
+    amount: number,
+    creditor: string | 'bank',
+    creditorLabel: string,
+    reason: string,
+    onSuccess?: () => void,
+  ) {
+    if (amount <= 0) {
+      onSuccess?.();
+      return;
+    }
     const result = chargePlayer(activePlayer!.id, amount, creditor, reason);
     if (!result.ok) {
       setPendingDebt({
@@ -332,10 +433,12 @@ export function ScanScreen() {
         onSettled: () => {
           chargePlayer(activePlayer!.id, amount, creditor, reason);
           setMessage(`Payment of $${amount} settled.`);
+          onSuccess?.();
         },
       });
     } else {
       setMessage(`Charged $${amount}.`);
+      onSuccess?.();
     }
   }
 
@@ -528,6 +631,7 @@ export function ScanScreen() {
               const card =
                 deck === 'chance' ? drawChance(activePlayer.id) : drawCommunityChest(activePlayer.id);
               setDrawnCard({ card, deck });
+              if (card.effects.some((e) => e.kind === 'go-to-jail')) setJustSentToJail(true);
               checkPostCardDebt();
             }}
             className="rounded-lg bg-emerald-700 py-3 font-semibold text-white"
@@ -635,6 +739,7 @@ export function ScanScreen() {
           type="button"
           onClick={() => {
             goToJail(activePlayer.id);
+            setJustSentToJail(true);
             setMessage(`${activePlayer.name} was sent to Jail.`);
           }}
           className="rounded-lg bg-red-700 py-3 font-semibold text-white"
@@ -657,7 +762,7 @@ export function ScanScreen() {
       />
       {message && <p className="rounded bg-emerald-50 p-2 text-sm text-emerald-800">{message}</p>}
       {body}
-      {scannedSpace.type !== 'go-to-jail' && (
+      {scannedSpace.type !== 'go-to-jail' && !justSentToJail && (
         <button
           type="button"
           onClick={goAgain}
@@ -677,11 +782,23 @@ export function ScanScreen() {
   );
 }
 
-function PlayerBanner({ player }: { player: { name: string; color: string; cash: number } }) {
+function PlayerBanner({
+  player,
+}: {
+  player: { name: string; color: string; cash: number; token: string; photoUrl: string | null; team: string | null };
+}) {
   return (
     <div className="flex items-center gap-2 rounded-lg bg-white px-3 py-2 shadow-sm">
-      <span className="h-4 w-4 rounded-full" style={{ background: player.color }} />
-      <span className="flex-1 font-semibold">{player.name}</span>
+      {player.photoUrl ? (
+        <img src={player.photoUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
+      ) : (
+        <span className="h-4 w-4 rounded-full" style={{ background: player.color }} />
+      )}
+      <span className="text-xl leading-none">{player.token}</span>
+      <span className="flex-1 font-semibold">
+        {player.name}
+        {player.team && <span className="ml-1 text-xs font-normal text-neutral-400">({player.team})</span>}
+      </span>
       <span className="text-lg font-bold">${player.cash}</span>
     </div>
   );

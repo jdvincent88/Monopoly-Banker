@@ -75,12 +75,17 @@ export interface PlayerToken {
   id: string;
   name: string;
   color: string;
+  token: string;
+  photoUrl: string | null;
+  team: string | null;
   cash: number;
   inJail: boolean;
   jailTurns: number;
+  jailVisitCount: number;
   jailCards: { chance: number; communityChest: number };
   bankrupt: boolean;
   leftVoluntarily: boolean;
+  bankruptciesCaused: number;
 }
 
 export interface PropertyState {
@@ -89,6 +94,13 @@ export interface PropertyState {
   houses: number; // 0-4, 5 = hotel
   hasHotel: boolean;
   mortgaged: boolean;
+  timesTraded: number;
+}
+
+export interface CustomEventCard {
+  id: string;
+  label: string;
+  amount: number; // positive = collect from bank, negative = pay to bank
 }
 
 export type CardEffect =
@@ -123,6 +135,11 @@ export interface GameSettings {
   doubleGoLanding: boolean;
   doublesChooseAnySpace: boolean;
   justVisitingRollAgain: boolean;
+  buildWithoutMonopoly: boolean;
+  jailFeeBase: number;
+  jailFeeIncrement: number;
+  turnTimerSeconds: number; // 0 = disabled
+  dynamicPricing: boolean;
 }
 
 export interface WheelSegment {
@@ -145,6 +162,7 @@ export interface GameState {
   communityChestDiscard: string[];
   settings: GameSettings;
   wheelSegments: WheelSegment[];
+  customEvents: CustomEventCard[];
   log: LogEntry[];
   started: boolean;
   gameOver: boolean;

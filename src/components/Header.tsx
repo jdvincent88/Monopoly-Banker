@@ -17,7 +17,12 @@ export function Header() {
           <h1 className="text-lg font-bold leading-tight">Monopoly Banker</h1>
           {started && !gameOver && currentTurnPlayer ? (
             <p className="flex items-center gap-1.5 text-xs text-emerald-100">
-              <span className="h-2 w-2 rounded-full" style={{ background: currentTurnPlayer.color }} />
+              {currentTurnPlayer.photoUrl ? (
+                <img src={currentTurnPlayer.photoUrl} alt="" className="h-4 w-4 rounded-full object-cover" />
+              ) : (
+                <span className="h-2 w-2 rounded-full" style={{ background: currentTurnPlayer.color }} />
+              )}
+              <span>{currentTurnPlayer.token}</span>
               {currentTurnPlayer.name}'s turn
             </p>
           ) : (

@@ -39,13 +39,19 @@ export function PrintScreen() {
                 key={p.id}
                 className="flex flex-col items-center gap-1 rounded-lg border border-dashed border-neutral-400 p-3 text-center"
               >
-                <span
-                  className="h-3 w-3 rounded-full"
-                  style={{ background: p.color }}
-                  aria-hidden
-                />
+                {p.photoUrl ? (
+                  <img src={p.photoUrl} alt="" className="h-10 w-10 rounded-full object-cover" />
+                ) : (
+                  <span
+                    className="h-3 w-3 rounded-full"
+                    style={{ background: p.color }}
+                    aria-hidden
+                  />
+                )}
                 <QrCode value={encodePlayerCode(p.id)} size={120} />
-                <p className="text-sm font-semibold">{p.name}</p>
+                <p className="text-sm font-semibold">
+                  {p.token} {p.name}
+                </p>
                 <p className="text-[10px] text-neutral-500">Player Card</p>
               </div>
             ))}
