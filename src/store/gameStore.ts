@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { immer } from 'zustand/middleware/immer';
 import { v4 as uuid } from 'uuid';
 import type { Card, CardEffect, GameSettings, GameState, WheelSegment } from '../types';
+import { computeNetWorth } from '../lib/netWorth';
 import { BOARD, RAILROAD_IDS, UTILITY_IDS, COLOR_GROUPS, getSpace, isOwnable } from '../data/board';
 import { CHANCE_CARDS, COMMUNITY_CHEST_CARDS, CHANCE_BY_ID, COMMUNITY_CHEST_BY_ID } from '../data/cards';
 
@@ -64,6 +65,8 @@ function initialState(): GameState {
     wheelSegments: DEFAULT_WHEEL_SEGMENTS,
     log: [],
     started: false,
+    gameOver: false,
+    winnerId: null,
   };
 }
 
@@ -77,6 +80,16 @@ export interface LiquidationInfo {
   mortgageableValue: number;
   houseSaleValue: number;
   total: number;
+}
+
+export interface TradeOffer {
+  cash: number;
+  propertyIds: string[];
+}
+
+export interface TradeResult {
+  ok: boolean;
+  error?: string;
 }
 
 interface GameStore extends GameState {
@@ -121,11 +134,18 @@ interface GameStore extends GameState {
   addToFreeParkingPot: (amount: number) => void;
 
   declareBankruptcy: (playerId: string, creditor: string | 'bank') => void;
+  transferAssetsAndLeave: (playerId: string, recipientId: string) => void;
 
   rentOwnerCount: (ownerId: string, group: 'railroad' | 'utility') => number;
 
   setWheelSegments: (segments: WheelSegment[]) => void;
   awardWheelPrize: (playerId: string, segment: WheelSegment) => void;
+
+  canIncludeInTrade: (spaceId: string) => boolean;
+  executeTrade: (playerAId: string, playerBId: string, offerFromA: TradeOffer, offerFromB: TradeOffer) => TradeResult;
+
+  endGameNow: () => void;
+  continueGame: () => void;
 }
 
 export const useGameStore = create<GameStore>()(
@@ -151,6 +171,7 @@ export const useGameStore = create<GameStore>()(
             jailTurns: 0,
             jailCards: { chance: 0, communityChest: 0 },
             bankrupt: false,
+            leftVoluntarily: false,
           });
         });
         return id;
@@ -606,49 +627,28 @@ export const useGameStore = create<GameStore>()(
         set((s) => {
           const player = s.players.find((p) => p.id === playerId);
           if (!player) return;
-          const creditorPlayer = creditor !== 'bank' ? s.players.find((p) => p.id === creditor) : undefined;
-
-          for (const key of Object.keys(s.properties)) {
-            const prop = s.properties[key];
-            if (prop.ownerId !== playerId) continue;
-            if (creditorPlayer) {
-              prop.ownerId = creditorPlayer.id;
-            } else {
-              const space = getSpace(key);
-              if (space.type === 'property') {
-                if (prop.hasHotel) {
-                  s.bank.hotels += 1;
-                } else if (prop.houses > 0) {
-                  s.bank.houses += prop.houses;
-                }
-              }
-              prop.ownerId = null;
-              prop.houses = 0;
-              prop.hasHotel = false;
-              prop.mortgaged = false;
-            }
-          }
-
-          if (creditorPlayer) {
-            creditorPlayer.cash += player.cash;
-            creditorPlayer.jailCards.chance += player.jailCards.chance;
-            creditorPlayer.jailCards.communityChest += player.jailCards.communityChest;
-          } else {
-            for (let i = 0; i < player.jailCards.chance; i++) s.chanceDiscard.push('chance-get-out-of-jail');
-            for (let i = 0; i < player.jailCards.communityChest; i++)
-              s.communityChestDiscard.push('cc-get-out-of-jail');
-          }
-
-          player.cash = 0;
-          player.jailCards = { chance: 0, communityChest: 0 };
-          player.bankrupt = true;
-          player.inJail = false;
-
+          const creditorPlayer = liquidateAssets(s, playerId, creditor);
           s.log.unshift({
             id: uuid(),
             timestamp: Date.now(),
             message: `${player.name} went BANKRUPT to ${creditorPlayer ? creditorPlayer.name : 'the bank'}. All assets transferred.`,
           });
+          checkForAutoWin(s);
+        }),
+
+      transferAssetsAndLeave: (playerId, recipientId) =>
+        set((s) => {
+          const player = s.players.find((p) => p.id === playerId);
+          const recipient = s.players.find((p) => p.id === recipientId);
+          if (!player || !recipient || player.id === recipient.id) return;
+          liquidateAssets(s, playerId, recipientId);
+          player.leftVoluntarily = true;
+          s.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message: `${player.name} left the game and transferred everything to ${recipient.name}.`,
+          });
+          checkForAutoWin(s);
         }),
 
       setWheelSegments: (segments) =>
@@ -670,6 +670,96 @@ export const useGameStore = create<GameStore>()(
               segment.amount > 0 ? ` (+$${segment.amount})` : ''
             }.`,
           });
+        }),
+
+      canIncludeInTrade: (spaceId) => {
+        const prop = get().properties[spaceId];
+        if (!prop || !prop.ownerId) return false;
+        return prop.houses === 0 && !prop.hasHotel;
+      },
+
+      executeTrade: (playerAId, playerBId, offerFromA, offerFromB) => {
+        const s = get();
+        const playerA = s.players.find((p) => p.id === playerAId);
+        const playerB = s.players.find((p) => p.id === playerBId);
+        if (!playerA || !playerB || playerA.id === playerB.id) {
+          return { ok: false, error: 'Invalid players.' };
+        }
+        if (playerA.bankrupt || playerB.bankrupt) {
+          return { ok: false, error: 'A bankrupt player cannot trade.' };
+        }
+        if (playerA.cash < offerFromA.cash) {
+          return { ok: false, error: `${playerA.name} doesn't have $${offerFromA.cash}.` };
+        }
+        if (playerB.cash < offerFromB.cash) {
+          return { ok: false, error: `${playerB.name} doesn't have $${offerFromB.cash}.` };
+        }
+        for (const spaceId of offerFromA.propertyIds) {
+          const prop = s.properties[spaceId];
+          if (!prop || prop.ownerId !== playerAId || !get().canIncludeInTrade(spaceId)) {
+            return { ok: false, error: `${getSpace(spaceId).name} can't be traded (sell its buildings first).` };
+          }
+        }
+        for (const spaceId of offerFromB.propertyIds) {
+          const prop = s.properties[spaceId];
+          if (!prop || prop.ownerId !== playerBId || !get().canIncludeInTrade(spaceId)) {
+            return { ok: false, error: `${getSpace(spaceId).name} can't be traded (sell its buildings first).` };
+          }
+        }
+
+        set((st) => {
+          const a = st.players.find((p) => p.id === playerAId)!;
+          const b = st.players.find((p) => p.id === playerBId)!;
+          a.cash = a.cash - offerFromA.cash + offerFromB.cash;
+          b.cash = b.cash - offerFromB.cash + offerFromA.cash;
+          for (const spaceId of offerFromA.propertyIds) st.properties[spaceId].ownerId = playerBId;
+          for (const spaceId of offerFromB.propertyIds) st.properties[spaceId].ownerId = playerAId;
+
+          const aGives = [
+            offerFromA.cash > 0 ? `$${offerFromA.cash}` : null,
+            ...offerFromA.propertyIds.map((id) => getSpace(id).name),
+          ].filter(Boolean);
+          const bGives = [
+            offerFromB.cash > 0 ? `$${offerFromB.cash}` : null,
+            ...offerFromB.propertyIds.map((id) => getSpace(id).name),
+          ].filter(Boolean);
+          st.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message: `Trade: ${a.name} gave ${aGives.join(', ') || 'nothing'} and received ${bGives.join(', ') || 'nothing'} from ${b.name}.`,
+          });
+        });
+        return { ok: true };
+      },
+
+      endGameNow: () =>
+        set((s) => {
+          if (s.gameOver) return;
+          const active = s.players.filter((p) => !p.bankrupt);
+          let winner: (typeof s.players)[number] | null = null;
+          let bestWorth = -Infinity;
+          for (const p of active) {
+            const worth = computeNetWorth(p.id, s.properties, p.cash);
+            if (worth > bestWorth) {
+              bestWorth = worth;
+              winner = p;
+            }
+          }
+          s.gameOver = true;
+          s.winnerId = winner ? winner.id : null;
+          s.log.unshift({
+            id: uuid(),
+            timestamp: Date.now(),
+            message: winner
+              ? `Game ended. ${winner.name} wins with a net worth of $${bestWorth}!`
+              : 'Game ended with no remaining players.',
+          });
+        }),
+
+      continueGame: () =>
+        set((s) => {
+          s.gameOver = false;
+          s.winnerId = null;
         }),
     })),
     {
@@ -804,5 +894,65 @@ function applyEffect(
       });
       break;
     }
+  }
+}
+
+function liquidateAssets(
+  s: GameStore,
+  playerId: string,
+  creditor: string | 'bank',
+): GameStore['players'][number] | undefined {
+  const player = s.players.find((p) => p.id === playerId)!;
+  const creditorPlayer = creditor !== 'bank' ? s.players.find((p) => p.id === creditor) : undefined;
+
+  for (const key of Object.keys(s.properties)) {
+    const prop = s.properties[key];
+    if (prop.ownerId !== playerId) continue;
+    if (creditorPlayer) {
+      prop.ownerId = creditorPlayer.id;
+    } else {
+      const space = getSpace(key);
+      if (space.type === 'property') {
+        if (prop.hasHotel) {
+          s.bank.hotels += 1;
+        } else if (prop.houses > 0) {
+          s.bank.houses += prop.houses;
+        }
+      }
+      prop.ownerId = null;
+      prop.houses = 0;
+      prop.hasHotel = false;
+      prop.mortgaged = false;
+    }
+  }
+
+  if (creditorPlayer) {
+    creditorPlayer.cash += player.cash;
+    creditorPlayer.jailCards.chance += player.jailCards.chance;
+    creditorPlayer.jailCards.communityChest += player.jailCards.communityChest;
+  } else {
+    for (let i = 0; i < player.jailCards.chance; i++) s.chanceDiscard.push('chance-get-out-of-jail');
+    for (let i = 0; i < player.jailCards.communityChest; i++) s.communityChestDiscard.push('cc-get-out-of-jail');
+  }
+
+  player.cash = 0;
+  player.jailCards = { chance: 0, communityChest: 0 };
+  player.bankrupt = true;
+  player.inJail = false;
+
+  return creditorPlayer;
+}
+
+function checkForAutoWin(s: GameStore) {
+  if (s.gameOver || s.players.length < 2) return;
+  const remaining = s.players.filter((p) => !p.bankrupt);
+  if (remaining.length === 1) {
+    s.gameOver = true;
+    s.winnerId = remaining[0].id;
+    s.log.unshift({
+      id: uuid(),
+      timestamp: Date.now(),
+      message: `${remaining[0].name} is the last player standing and wins the game!`,
+    });
   }
 }

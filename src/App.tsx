@@ -7,23 +7,31 @@ import { PropertiesScreen } from './screens/PropertiesScreen';
 import { WheelScreen } from './screens/WheelScreen';
 import { SetupScreen } from './screens/SetupScreen';
 import { PrintScreen } from './screens/PrintScreen';
+import { GameOverScreen } from './screens/GameOverScreen';
+import { useGameStore } from './store/gameStore';
 
 function App() {
+  const gameOver = useGameStore((s) => s.gameOver);
+
   return (
     <HashRouter>
       <div className="flex min-h-screen flex-col bg-neutral-50 text-neutral-900">
         <Header />
         <main className="mx-auto w-full max-w-xl flex-1 px-4 pb-4 pt-3">
-          <Routes>
-            <Route path="/" element={<ScanScreen />} />
-            <Route path="/players" element={<PlayersScreen />} />
-            <Route path="/properties" element={<PropertiesScreen />} />
-            <Route path="/wheel" element={<WheelScreen />} />
-            <Route path="/setup" element={<SetupScreen />} />
-            <Route path="/print" element={<PrintScreen />} />
-          </Routes>
+          {gameOver ? (
+            <GameOverScreen />
+          ) : (
+            <Routes>
+              <Route path="/" element={<ScanScreen />} />
+              <Route path="/players" element={<PlayersScreen />} />
+              <Route path="/properties" element={<PropertiesScreen />} />
+              <Route path="/wheel" element={<WheelScreen />} />
+              <Route path="/setup" element={<SetupScreen />} />
+              <Route path="/print" element={<PrintScreen />} />
+            </Routes>
+          )}
         </main>
-        <Nav />
+        {!gameOver && <Nav />}
       </div>
     </HashRouter>
   );

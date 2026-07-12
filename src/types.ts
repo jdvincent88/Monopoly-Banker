@@ -80,6 +80,7 @@ export interface PlayerToken {
   jailTurns: number;
   jailCards: { chance: number; communityChest: number };
   bankrupt: boolean;
+  leftVoluntarily: boolean;
 }
 
 export interface PropertyState {
@@ -143,4 +144,6 @@ export interface GameState {
   wheelSegments: WheelSegment[];
   log: LogEntry[];
   started: boolean;
+  gameOver: boolean;
+  winnerId: string | null;
 }
