@@ -158,6 +158,7 @@ export function SetupScreen() {
             Starting cash
             <input
               type="number"
+              min="0"
               disabled={started}
               value={settings.startingCash}
               onChange={(e) => updateSettings({ startingCash: Number(e.target.value) })}
@@ -231,6 +232,7 @@ export function SetupScreen() {
             Jail fee (1st time)
             <input
               type="number"
+              min="0"
               value={settings.jailFeeBase}
               onChange={(e) => updateSettings({ jailFeeBase: Number(e.target.value) })}
               className="w-24 rounded border border-neutral-300 px-2 py-1 text-right"
@@ -240,6 +242,7 @@ export function SetupScreen() {
             Jail fee increase per repeat visit
             <input
               type="number"
+              min="0"
               value={settings.jailFeeIncrement}
               onChange={(e) => updateSettings({ jailFeeIncrement: Number(e.target.value) })}
               className="w-24 rounded border border-neutral-300 px-2 py-1 text-right"
@@ -249,6 +252,7 @@ export function SetupScreen() {
             Turn timer (seconds, 0 = off)
             <input
               type="number"
+              min="0"
               value={settings.turnTimerSeconds}
               onChange={(e) => updateSettings({ turnTimerSeconds: Number(e.target.value) })}
               className="w-24 rounded border border-neutral-300 px-2 py-1 text-right"
