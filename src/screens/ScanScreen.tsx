@@ -4,6 +4,7 @@ import { useGameStore } from '../store/gameStore';
 import { BOARD, getSpace } from '../data/board';
 import { CameraScanner } from '../components/QrScanner';
 import { RaiseCashPanel } from '../components/RaiseCashPanel';
+import { TradeCenter } from '../components/TradeCenter';
 import { decodeScanCode } from '../lib/scanCodes';
 import type { Card } from '../types';
 
@@ -37,6 +38,7 @@ export function ScanScreen() {
 
   const [activePlayerId, setActivePlayerId] = useState<string | null>(null);
   const [useCamera, setUseCamera] = useState(true);
+  const [showTradeCenter, setShowTradeCenter] = useState(false);
   const [scannedSpaceId, setScannedSpaceId] = useState<string | null>(null);
   const [diceRoll, setDiceRoll] = useState('');
   const [drawnCard, setDrawnCard] = useState<{ card: Card; deck: 'chance' | 'community-chest' } | null>(null);
@@ -59,6 +61,7 @@ export function ScanScreen() {
     setPendingDebt(null);
     setMessage(null);
     setPassedGoAwarded(false);
+    setShowTradeCenter(false);
     setAuctionForm(null);
     setAuctionWinner('');
     setAuctionBid('');
@@ -229,28 +232,41 @@ export function ScanScreen() {
             setPassedGoAwarded(true);
           }}
         />
-        <h2 className="text-base font-semibold">Scan Landed Space</h2>
-        {message && <p className="rounded bg-amber-50 p-2 text-sm text-amber-800">{message}</p>}
-        {useCamera ? (
-          <CameraScanner active onDecode={handleSpaceScan} />
-        ) : (
-          <p className="text-sm text-neutral-500">Camera off — pick manually below.</p>
-        )}
-        <button type="button" onClick={() => setUseCamera((v) => !v)} className="text-sm text-emerald-700">
-          {useCamera ? 'Having camera trouble? Pick manually' : 'Use camera instead'}
-        </button>
-        <select
-          onChange={(e) => e.target.value && setScannedSpaceId(e.target.value)}
-          defaultValue=""
-          className="rounded border border-neutral-300 px-2 py-2 text-sm"
+        <button
+          type="button"
+          onClick={() => setShowTradeCenter((v) => !v)}
+          className="rounded-lg border border-neutral-300 bg-white py-2 text-sm font-medium"
         >
-          <option value="">Pick a space manually…</option>
-          {BOARD.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
+          {showTradeCenter ? 'Hide Trade / Manage Assets' : 'Trade / Mortgage / Sell — before rolling'}
+        </button>
+        {showTradeCenter && <TradeCenter playerId={activePlayer.id} />}
+
+        {!showTradeCenter && (
+          <>
+            <h2 className="text-base font-semibold">Scan Landed Space</h2>
+            {message && <p className="rounded bg-amber-50 p-2 text-sm text-amber-800">{message}</p>}
+            {useCamera ? (
+              <CameraScanner active onDecode={handleSpaceScan} />
+            ) : (
+              <p className="text-sm text-neutral-500">Camera off — pick manually below.</p>
+            )}
+            <button type="button" onClick={() => setUseCamera((v) => !v)} className="text-sm text-emerald-700">
+              {useCamera ? 'Having camera trouble? Pick manually' : 'Use camera instead'}
+            </button>
+            <select
+              onChange={(e) => e.target.value && setScannedSpaceId(e.target.value)}
+              defaultValue=""
+              className="rounded border border-neutral-300 px-2 py-2 text-sm"
+            >
+              <option value="">Pick a space manually…</option>
+              {BOARD.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </>
+        )}
         <button type="button" onClick={resetTurn} className="text-sm text-neutral-500">
           Cancel / Switch Player
         </button>
