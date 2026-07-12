@@ -5,8 +5,9 @@ import { BOARD, getSpace } from '../data/board';
 import { CameraScanner } from '../components/QrScanner';
 import { RaiseCashPanel } from '../components/RaiseCashPanel';
 import { TradeCenter } from '../components/TradeCenter';
+import { PrizeWheel } from '../components/PrizeWheel';
 import { decodeScanCode } from '../lib/scanCodes';
-import type { Card } from '../types';
+import type { Card, WheelSegment } from '../types';
 
 interface PendingDebt {
   creditor: string | 'bank';
@@ -19,14 +20,20 @@ export function ScanScreen() {
   const started = useGameStore((s) => s.started);
   const players = useGameStore((s) => s.players);
   const settings = useGameStore((s) => s.settings);
+  const currentTurnPlayerId = useGameStore((s) => s.currentTurnPlayerId);
+  const bank = useGameStore((s) => s.bank);
+  const wheelSegments = useGameStore((s) => s.wheelSegments);
 
   const passGo = useGameStore((s) => s.passGo);
+  const landOnGo = useGameStore((s) => s.landOnGo);
+  const advanceTurnAfter = useGameStore((s) => s.advanceTurnAfter);
   const buyProperty = useGameStore((s) => s.buyProperty);
   const awardAuctionWin = useGameStore((s) => s.awardAuctionWin);
   const payRent = useGameStore((s) => s.payRent);
   const chargePlayer = useGameStore((s) => s.chargePlayer);
   const addToFreeParkingPot = useGameStore((s) => s.addToFreeParkingPot);
   const awardFreeParkingPot = useGameStore((s) => s.awardFreeParkingPot);
+  const awardWheelPrize = useGameStore((s) => s.awardWheelPrize);
   const goToJail = useGameStore((s) => s.goToJail);
   const payJailFine = useGameStore((s) => s.payJailFine);
   const useJailCard = useGameStore((s) => s.useJailCard);
@@ -48,8 +55,12 @@ export function ScanScreen() {
   const [auctionForm, setAuctionForm] = useState<{ spaceId: string } | null>(null);
   const [auctionWinner, setAuctionWinner] = useState('');
   const [auctionBid, setAuctionBid] = useState('');
+  const [freeParkingChoice, setFreeParkingChoice] = useState<'pot' | 'wheel' | null>(null);
+  const [freeParkingWheelResult, setFreeParkingWheelResult] = useState<WheelSegment | null>(null);
+  const [wheelSpunThisTurn, setWheelSpunThisTurn] = useState(false);
 
   const activePlayer = players.find((p) => p.id === activePlayerId) ?? null;
+  const currentTurnPlayer = players.find((p) => p.id === currentTurnPlayerId) ?? null;
   const scannedSpace = scannedSpaceId ? getSpace(scannedSpaceId) : null;
   const properties = useGameStore((s) => s.properties);
 
@@ -65,6 +76,27 @@ export function ScanScreen() {
     setAuctionForm(null);
     setAuctionWinner('');
     setAuctionBid('');
+    setFreeParkingChoice(null);
+    setFreeParkingWheelResult(null);
+    setWheelSpunThisTurn(false);
+  }
+
+  function goAgain() {
+    setScannedSpaceId(null);
+    setDiceRoll('');
+    setDrawnCard(null);
+    setMessage(null);
+    setShowTradeCenter(false);
+    setAuctionForm(null);
+    setAuctionWinner('');
+    setAuctionBid('');
+    setFreeParkingChoice(null);
+    setFreeParkingWheelResult(null);
+  }
+
+  function endTurn() {
+    if (activePlayer) advanceTurnAfter(activePlayer.id);
+    resetTurn();
   }
 
   function handlePlayerScan(text: string) {
@@ -112,6 +144,11 @@ export function ScanScreen() {
     return (
       <div className="flex flex-col gap-3 py-2">
         <h2 className="text-base font-semibold">Scan Player Card</h2>
+        {currentTurnPlayer && (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            Up next: <span className="font-semibold">{currentTurnPlayer.name}</span>
+          </p>
+        )}
         {message && <p className="rounded bg-amber-50 p-2 text-sm text-amber-800">{message}</p>}
         {useCamera ? (
           <CameraScanner active onDecode={handlePlayerScan} />
@@ -129,7 +166,11 @@ export function ScanScreen() {
                 key={p.id}
                 type="button"
                 onClick={() => setActivePlayerId(p.id)}
-                className="flex items-center gap-2 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-left"
+                className={`flex items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left ${
+                  p.id === currentTurnPlayerId
+                    ? 'border-emerald-500 ring-1 ring-emerald-500'
+                    : 'border-neutral-300'
+                }`}
               >
                 <span className="h-3 w-3 rounded-full" style={{ background: p.color }} />
                 <span className="flex-1">{p.name}</span>
@@ -184,7 +225,10 @@ export function ScanScreen() {
             </button>
             <button
               type="button"
-              onClick={() => failJailRoll(activePlayer.id)}
+              onClick={() => {
+                failJailRoll(activePlayer.id);
+                endTurn();
+              }}
               className="rounded border border-neutral-300 bg-white px-3 py-2 text-sm"
             >
               Didn't Roll Doubles — Stay in Jail (End Turn)
@@ -192,7 +236,7 @@ export function ScanScreen() {
           </div>
         </div>
         <button type="button" onClick={resetTurn} className="text-sm text-neutral-500">
-          Cancel / Next Player
+          Cancel (wrong player scanned)
         </button>
       </div>
     );
@@ -310,17 +354,18 @@ export function ScanScreen() {
   let body: React.ReactNode = null;
 
   if (scannedSpace.type === 'go') {
+    const goAmount = settings.doubleGoLanding ? 400 : 200;
     body = (
       <ActionPanel title="GO">
         <button
           type="button"
           onClick={() => {
-            passGo(activePlayer.id);
-            setMessage('Collected $200 for landing on GO.');
+            landOnGo(activePlayer.id);
+            setMessage(`Collected $${goAmount} for landing on GO.`);
           }}
           className="rounded-lg bg-emerald-700 py-3 font-semibold text-white"
         >
-          Collect $200
+          Collect ${goAmount}
         </button>
       </ActionPanel>
     );
@@ -518,25 +563,69 @@ export function ScanScreen() {
     body = (
       <ActionPanel title="Just Visiting">
         <p className="text-sm text-neutral-600">No action needed — just visiting Jail.</p>
+        {settings.justVisitingRollAgain && (
+          <button
+            type="button"
+            onClick={goAgain}
+            className="rounded-lg border border-emerald-300 bg-emerald-50 py-2.5 font-medium text-emerald-800"
+          >
+            Roll Again (Just Visiting bonus)
+          </button>
+        )}
       </ActionPanel>
     );
   } else if (scannedSpace.type === 'free-parking') {
+    const canSpin = !wheelSpunThisTurn;
     body = (
       <ActionPanel title="Free Parking">
-        {settings.freeParkingPot ? (
-          <button
-            type="button"
-            onClick={() => awardFreeParkingPot(activePlayer.id)}
-            className="rounded-lg bg-emerald-700 py-3 font-semibold text-white"
-          >
-            Collect Pot
-          </button>
-        ) : (
-          <p className="text-sm text-neutral-600">Nothing happens here (or spin the prize wheel).</p>
+        {freeParkingChoice === null && (
+          <div className="flex flex-col gap-2">
+            {settings.freeParkingPot && (
+              <button
+                type="button"
+                disabled={bank.freeParkingPot === 0}
+                onClick={() => {
+                  awardFreeParkingPot(activePlayer.id);
+                  setFreeParkingChoice('pot');
+                }}
+                className="rounded-lg bg-emerald-700 py-3 font-semibold text-white disabled:opacity-40"
+              >
+                Collect Pot (${bank.freeParkingPot})
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!canSpin}
+              onClick={() => setFreeParkingChoice('wheel')}
+              className="rounded-lg border border-neutral-300 py-3 font-semibold disabled:opacity-40"
+            >
+              {canSpin ? 'Spin the Prize Wheel' : 'Already spun the wheel this turn'}
+            </button>
+            {!settings.freeParkingPot && !canSpin && (
+              <p className="text-sm text-neutral-600">Nothing else happens here.</p>
+            )}
+          </div>
         )}
-        <Link to="/wheel" className="rounded-lg border border-neutral-300 py-3 text-center font-medium">
-          Go to Prize Wheel
-        </Link>
+        {freeParkingChoice === 'pot' && <p className="text-sm text-emerald-700">Pot collected.</p>}
+        {freeParkingChoice === 'wheel' && (
+          <div className="flex flex-col items-center gap-2">
+            <PrizeWheel
+              segments={wheelSegments}
+              disabled={wheelSpunThisTurn}
+              onResult={(segment) => {
+                awardWheelPrize(activePlayer.id, segment);
+                setWheelSpunThisTurn(true);
+                setFreeParkingWheelResult(segment);
+              }}
+            />
+            {freeParkingWheelResult && (
+              <p className="text-sm font-medium">
+                Result: {freeParkingWheelResult.label}
+                {freeParkingWheelResult.amount > 0 && ` (+$${freeParkingWheelResult.amount})`}
+              </p>
+            )}
+          </div>
+        )}
       </ActionPanel>
     );
   } else if (scannedSpace.type === 'go-to-jail') {
@@ -568,9 +657,18 @@ export function ScanScreen() {
       />
       {message && <p className="rounded bg-emerald-50 p-2 text-sm text-emerald-800">{message}</p>}
       {body}
+      {scannedSpace.type !== 'go-to-jail' && (
+        <button
+          type="button"
+          onClick={goAgain}
+          className="rounded-lg border border-amber-300 bg-amber-50 py-2.5 font-medium text-amber-800"
+        >
+          {settings.doublesChooseAnySpace ? 'Rolled Doubles — Move to Any Space' : 'Rolled Doubles — Roll Again'}
+        </button>
+      )}
       <button
         type="button"
-        onClick={resetTurn}
+        onClick={endTurn}
         className="rounded-lg border border-neutral-300 py-3 font-medium text-neutral-700"
       >
         Done — Next Player

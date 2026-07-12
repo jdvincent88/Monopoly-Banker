@@ -120,6 +120,9 @@ export interface GameSettings {
   startingCash: number;
   freeParkingPot: boolean;
   auctionUnboughtProperties: boolean;
+  doubleGoLanding: boolean;
+  doublesChooseAnySpace: boolean;
+  justVisitingRollAgain: boolean;
 }
 
 export interface WheelSegment {
@@ -146,4 +149,5 @@ export interface GameState {
   started: boolean;
   gameOver: boolean;
   winnerId: string | null;
+  currentTurnPlayerId: string | null;
 }
